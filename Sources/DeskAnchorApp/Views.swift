@@ -402,6 +402,14 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     switch page {
                     case .general:
+                        GroupBox("DeskAnchor") {
+                            HStack {
+                                Text("Versione \(AppStore.installedVersion ?? "sconosciuta")")
+                                Spacer()
+                                Button("Verifica aggiornamenti…") { store.checkForUpdates() }
+                                    .disabled(store.busy || store.preview)
+                            }.padding(10)
+                        }
                         GroupBox("Ripristino e visibilità") {
                             VStack(alignment: .leading, spacing: 12) {
                                 Toggle("Nascondi app non salvate nei workspace", isOn: prefs.hideOtherAppsForWorkspace)

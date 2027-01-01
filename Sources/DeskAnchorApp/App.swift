@@ -85,6 +85,8 @@ struct WorkspaceMenu: View {
         Divider()
         Button { store.openLayouts() } label: { Label("Apri gestore layout", systemImage: "sidebar.left") }
         Button { store.openSettings() } label: { Label("Impostazioni…", systemImage: "gearshape") }.keyboardShortcut(",")
+        Button { store.checkForUpdates() } label: { Label("Verifica aggiornamenti…", systemImage: "arrow.down.circle") }
+            .disabled(store.busy || store.preview)
         Divider()
         Button { NSApp.terminate(nil) } label: { Label("Esci da DeskAnchor", systemImage: "power") }.keyboardShortcut("q")
     }
