@@ -221,7 +221,7 @@ import WorkspaceCore
     }
     func restoreNow(_ layout: WorkspaceCore.Layout, destination: RestoreDestination, launchApps: Bool) async throws -> String {
         let report = try await engine.restore(layout, preferences: library.preferences, destination: destination, launchApps: launchApps)
-        lastRestoreHadFailures = report.failed > 0 || report.missing > 0 || report.displayArrangementFailed
+        lastRestoreHadFailures = report.failed > 0 || report.missing > 0 || report.displayArrangementFailed || report.desktopCleanupFailed
         // Even a partial restore becomes active, but its issues remain explicit in the report.
         library.activeLayoutID = layout.id; selectedID = layout.id
         if let index = library.layouts.firstIndex(where: { $0.id == layout.id }) { library.layouts[index].lastRestoredAt = Date() }

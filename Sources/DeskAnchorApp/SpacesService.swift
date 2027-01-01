@@ -26,9 +26,12 @@ import WorkspaceCore
         return result
     }
     func memberships(_ window: UInt32) -> [UInt64] {
+        windowSpaces(window) ?? []
+    }
+    private func windowSpaces(_ window: UInt32) -> [UInt64]? {
         guard window != 0, let copy = symbol("SLSCopySpacesForWindows", CopyMembership.self),
-              let list = copy(connection, 7, [NSNumber(value: window)] as CFArray)?.takeRetainedValue() else { return [] }
-        return (list as NSArray).compactMap { ($0 as? NSNumber)?.uint64Value }
+              let list = copy(connection, 7, [NSNumber(value: window)] as CFArray)?.takeRetainedValue() as? [NSNumber] else { return nil }
+        return list.map(\.uint64Value)
     }
     func displays() throws -> [DisplayRecord] {
         guard let copy = symbol("SLSCopyManagedDisplaySpaces", CopyDisplays.self),
@@ -115,41 +118,97 @@ import WorkspaceCore
         }) { return found }
         throw WorkspaceError.unavailable("Monitor \(display.name) non trovato in Mission Control.")
     }
-    func setDesktopCount(_ count: Int, displayID: String, allowRemoval: Bool) async throws {
+    private func display(id: String) throws -> DisplayRecord {
+        guard let display = try displays().first(where: { $0.id == id }) else {
+            throw WorkspaceError.unavailable("Monitor scollegato durante l’operazione.")
+        }
+        return display
+    }
+    func createMissingDesktops(_ count: Int, displayID: String) async throws {
         guard (1...32).contains(count) else { throw WorkspaceError.invalid("Il numero di desktop deve essere tra 1 e 32.") }
-        guard let before = try displays().first(where: { $0.id == displayID }) else { throw WorkspaceError.unavailable("Monitor scollegato.") }
-        let currentCount = before.spaces.filter { !$0.isFullscreen }.count
-        if currentCount == count || (currentCount > count && !allowRemoval) { return }
         do {
             let root = try await openMissionControl()
             for _ in 0..<32 {
                 try Task.checkCancellation()
-                guard let display = try displays().first(where: { $0.id == displayID }) else { break }
-                let normalSpaces = display.spaces.filter { !$0.isFullscreen }
-                if normalSpaces.count == count || (normalSpaces.count > count && !allowRemoval) { break }
+                let display = try display(id: displayID)
+                if display.spaces.filter({ !$0.isFullscreen }).count >= count { break }
                 let group = try displayGroup(root, display: display)
-                let actionResult: AXError
-                if normalSpaces.count < count {
-                    guard let add = AX.find(group, where: { (AX.value($0, "AXIdentifier") as String?) == "mc.spaces.add" }) else {
-                        throw WorkspaceError.unavailable("Pulsante Aggiungi desktop non trovato.")
-                    }
-                    actionResult = AXUIElementPerformAction(add, kAXPressAction as CFString)
-                } else {
-                    guard let list = AX.find(group, where: { (AX.value($0, "AXIdentifier") as String?) == "mc.spaces.list" }),
-                          let last = normalSpaces.last, let rawIndex = display.spaces.firstIndex(where: { $0.id == last.id }),
-                          AX.children(list).indices.contains(rawIndex) else {
-                        throw WorkspaceError.unavailable("Desktop da rimuovere non trovato.")
-                    }
-                    actionResult = AXUIElementPerformAction(AX.children(list)[rawIndex], "AXRemoveDesktop" as CFString)
+                guard let add = AX.find(group, where: { (AX.value($0, "AXIdentifier") as String?) == "mc.spaces.add" }) else {
+                    throw WorkspaceError.unavailable("Pulsante Aggiungi desktop non trovato.")
                 }
-                guard actionResult == .success else { throw WorkspaceError.unavailable("macOS ha rifiutato la modifica dei desktop (\(actionResult.rawValue)).") }
+                let result = AXUIElementPerformAction(add, kAXPressAction as CFString)
+                guard result == .success else { throw WorkspaceError.unavailable("macOS ha rifiutato la creazione del desktop (\(result.rawValue)).") }
                 try await pause(0.55)
             }
             await closeMissionControl()
-            let actual = try displays().first { $0.id == displayID }?.spaces.filter { !$0.isFullscreen }.count
-            guard actual == count || (!allowRemoval && (actual ?? 0) >= count) else {
-                throw WorkspaceError.unavailable("Numero di desktop non raggiunto: richiesti \(count), disponibili \(actual ?? 0).")
+            let actual = try display(id: displayID).spaces.filter { !$0.isFullscreen }.count
+            guard actual >= count else {
+                throw WorkspaceError.unavailable("Numero di desktop non raggiunto: richiesti \(count), disponibili \(actual).")
             }
+        } catch { await closeMissionControl(); throw error }
+    }
+    // Read WindowServer after the moves. The capture used for matching omits excluded apps
+    // and still describes the original locations of the restored windows.
+    private func occupiedDesktops(on display: DisplayRecord) throws -> Set<UInt64> {
+        guard let windows = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] else {
+            throw WorkspaceError.unavailable("Impossibile verificare quali desktop sono vuoti.")
+        }
+        let desktopIDs = Set(display.spaces.filter { !$0.isFullscreen }.map(\.id))
+        let appPIDs = Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.map(\.processIdentifier))
+        var occupied = Set<UInt64>()
+        for window in windows {
+            guard (window[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  let pid = window[kCGWindowOwnerPID as String] as? NSNumber, appPIDs.contains(pid.int32Value),
+                  let id = window[kCGWindowNumber as String] as? NSNumber else { continue }
+            guard let ids = windowSpaces(id.uint32Value) else {
+                throw WorkspaceError.unavailable("Impossibile verificare il desktop di una finestra aperta.")
+            }
+            // Windows assigned to all desktops follow the remaining desktops automatically.
+            if !desktopIDs.isSubset(of: ids) { occupied.formUnion(ids) }
+        }
+        return occupied
+    }
+    func removeExtraDesktops(keeping count: Int, displayID: String, includeOccupied: Bool,
+                             progress: (String) -> Void) async throws {
+        let initial = try display(id: displayID)
+        guard initial.spaces.contains(where: { !$0.isFullscreen && $0.index > count }) else { return }
+        let occupied = includeOccupied ? [] : try occupiedDesktops(on: initial)
+        let candidates = initial.extraDesktops(keeping: count, occupied: occupied)
+        guard !candidates.isEmpty else { return }
+        progress("Rimuovo i desktop in eccesso su \(initial.name)…")
+        if candidates.contains(where: { $0.id == initial.activeSpaceID }),
+           let first = initial.spaces.first(where: { !$0.isFullscreen && $0.index == 1 }) {
+            try await activate(spaceID: first.id, displayID: displayID)
+        }
+        do {
+            let root = try await openMissionControl()
+            for candidate in candidates {
+                try Task.checkCancellation()
+                let current = try display(id: displayID)
+                // Mission Control indexes include fullscreen Spaces and change after each removal.
+                guard let index = current.spaces.firstIndex(where: { $0.id == candidate.id }),
+                      !current.spaces[index].isFullscreen, current.spaces[index].index > count,
+                      current.activeSpaceID != candidate.id else { continue }
+                let group = try displayGroup(root, display: current)
+                guard let list = AX.find(group, where: { (AX.value($0, "AXIdentifier") as String?) == "mc.spaces.list" }) else {
+                    throw WorkspaceError.unavailable("Elenco desktop non trovato in Mission Control.")
+                }
+                let buttons = AX.children(list)
+                guard buttons.count == current.spaces.count else {
+                    throw WorkspaceError.unavailable("L’elenco dei desktop di \(current.name) è cambiato durante il ripristino.")
+                }
+                if !includeOccupied, try occupiedDesktops(on: current).contains(candidate.id) { continue }
+                let result = AXUIElementPerformAction(buttons[index], "AXRemoveDesktop" as CFString)
+                guard result == .success else {
+                    throw WorkspaceError.unavailable("macOS ha rifiutato la rimozione del desktop \(candidate.index) (\(result.rawValue)).")
+                }
+                let removed = try await AsyncPolling.until(timeout: 3) {
+                    try !self.display(id: displayID).spaces.contains { $0.id == candidate.id }
+                }
+                guard removed else { throw WorkspaceError.unavailable("Il desktop \(candidate.index) è ancora presente su \(current.name).") }
+                try await pause(0.3)
+            }
+            await closeMissionControl()
         } catch { await closeMissionControl(); throw error }
     }
     func activate(spaceID: UInt64, displayID: String) async throws {

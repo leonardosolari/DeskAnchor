@@ -17,6 +17,17 @@ final class WorkspaceCoreTests: XCTestCase {
         Layout(name: "Work", scope: .workspace, displays: [display()],
                apps: [AppRecord(id: "org.test.editor", name: "Editor", path: "/Applications/Editor.app", hidden: false)], windows: windows)
     }
+    func testCleanupKeepsSavedEmptyDesktopsAndFullscreenSpaces() {
+        var current = display()
+        current.spaces += [SpaceRecord(id: 8, index: 5, isFullscreen: true),
+                           SpaceRecord(id: 9, index: 3), SpaceRecord(id: 10, index: 4)]
+        XCTAssertEqual(current.extraDesktops(keeping: 2, occupied: []).map(\.id), [10, 9])
+        XCTAssertEqual(current.extraDesktops(keeping: 2, occupied: [10]).map(\.id), [9])
+        XCTAssertTrue(current.extraDesktops(keeping: 4, occupied: []).isEmpty)
+    }
+    func testCleanupKeepsAtLeastOneDesktop() {
+        XCTAssertEqual(display().extraDesktops(keeping: 0, occupied: []).map(\.id), [2])
+    }
     func testMonitorReorderingKeepsUUIDs() {
         let saved = [display(), display("external", x: 1440, width: 2560, builtin: false)]
         let current = [display("external", x: -2560, width: 2560, builtin: false), display()]

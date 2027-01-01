@@ -414,8 +414,8 @@ struct SettingsView: View {
                         GroupBox("Monitor e desktop") {
                             VStack(alignment: .leading, spacing: 12) {
                                 Toggle("Crea i desktop mancanti", isOn: prefs.createMissingDesktops)
-                                Toggle("Rimuovi desktop in eccesso nel ripristino di workspace", isOn: prefs.removeExtraDesktops)
-                                Text("Rimuovere un desktop sposta le sue finestre su un altro desktop; le app restano aperte.").font(.caption).foregroundStyle(.secondary)
+                                Toggle("Rimuovi anche i desktop in eccesso con finestre", isOn: prefs.removeExtraDesktops)
+                                Text("Quando ripristini un workspace sui desktop salvati, DeskAnchor rimuove i desktop vuoti in eccesso. Se attivi questa opzione, macOS sposta le finestre rimaste su un altro desktop.").font(.caption).foregroundStyle(.secondary)
                                 Toggle("Adatta il layout ai monitor disponibili", isOn: prefs.adaptToDifferentDisplays)
                                 Text("Per mantenere l’ordine dei desktop disattiva “Riorganizza automaticamente gli Spaces” in Scrivania e Dock. Per il trascinamento servono Ctrl+←/→ nelle abbreviazioni di Mission Control.").font(.caption).foregroundStyle(.secondary)
                             }.padding(10)

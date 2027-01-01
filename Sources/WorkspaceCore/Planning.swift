@@ -1,5 +1,14 @@
 import Foundation
 
+public extension DisplayRecord {
+    /// Keep the saved desktop ordinals, including empty ones, and leave native fullscreen Spaces alone.
+    func extraDesktops(keeping count: Int, occupied: Set<UInt64>) -> [SpaceRecord] {
+        spaces.reversed().filter {
+            !$0.isFullscreen && $0.index > max(1, count) && !occupied.contains($0.id)
+        }
+    }
+}
+
 public enum DisplayMapper {
     /// Exact UUID first, then internal display, then closest aspect/size, without reusing a screen until needed.
     public static func map(saved: [DisplayRecord], current: [DisplayRecord]) -> [String: DisplayRecord] {

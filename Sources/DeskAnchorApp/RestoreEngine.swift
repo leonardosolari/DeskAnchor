@@ -8,6 +8,7 @@ struct RestoreReport {
     var warnings: [String] = []
     var displayArrangementRestored = false
     var displayArrangementFailed = false
+    var desktopCleanupFailed = false
     var summary: String {
         let base = (displayArrangementRestored ? "Disposizione monitor ripristinata. " : "") +
             "\(restored) finestre ripristinate, \(missing) non trovate, \(failed) non riuscite."
@@ -43,7 +44,9 @@ struct RestoreReport {
         // Rebuild geometry and Space mappings only after the display configuration settles.
         let mapping = DisplayMapper.map(saved: layout.displays, current: beforeDisplays)
         if !sameSetup { report.warnings.append("Configurazione monitor diversa: finestre adattate ai monitor disponibili.") }
-        if !NSScreen.screensHaveSeparateSpaces && beforeDisplays.count > 1 {
+        let sharedSpaces = !NSScreen.screensHaveSeparateSpaces && beforeDisplays.count > 1
+        let restoreWorkspace = layout.scope == .workspace && destination == .saved && focusedOnly == nil
+        if sharedSpaces {
             report.warnings.append("I monitor condividono gli Spaces: il numero di desktop è comune ai display.")
         }
         if launchApps && focusedOnly == nil {
@@ -86,17 +89,20 @@ struct RestoreReport {
                 targetIndices[key(saved.id, index)] = actual
                 neededCounts[target.id] = max(neededCounts[target.id] ?? 1, actual)
             }
-            if layout.scope == .workspace && destination == .saved && focusedOnly == nil {
+            if restoreWorkspace {
                 neededCounts[target.id] = max(neededCounts[target.id] ?? 1, saved.spaces.count)
             }
         }
-        for (displayID, count) in neededCounts.sorted(by: { $0.key < $1.key }) {
+        if sharedSpaces, let count = neededCounts.values.max(), let main = beforeDisplays.first {
+            neededCounts = [main.id: count]
+        }
+        let desktopCounts = neededCounts.sorted(by: { $0.key < $1.key })
+        for (displayID, count) in desktopCounts {
             try Task.checkCancellation()
             let current = try spaces.displays().first { $0.id == displayID }?.spaces.filter { !$0.isFullscreen }.count ?? 0
-            let removal = preferences.removeExtraDesktops && layout.scope == .workspace && destination == .saved && focusedOnly == nil
-            if (preferences.createMissingDesktops && current < count) || (removal && current > count) {
+            if preferences.createMissingDesktops && current < count {
                 progress("Preparo \(count) desktop…")
-                try await spaces.setDesktopCount(count, displayID: displayID, allowRemoval: removal)
+                try await spaces.createMissingDesktops(count, displayID: displayID)
             }
         }
         let currentDisplays = try spaces.displays()
@@ -141,13 +147,26 @@ struct RestoreReport {
                 applyVisibility(layout, preferences: preferences, live: snapshot.windows, matched: matchedLive,
                                 affectedSpaces: affectedSpaces, excluded: excluded)
                 // Restore each display's saved active desktop for a complete workspace.
-                if layout.scope == .workspace && destination == .saved {
+                if restoreWorkspace {
                     for saved in layout.displays {
                         guard let target = mapping[saved.id],
                               let index = saved.spaces.first(where: { $0.id == saved.activeSpaceID })?.index,
                               let sid = try spaces.displays().first(where: { $0.id == target.id })?.spaces.first(where: { $0.index == index && !$0.isFullscreen })?.id else { continue }
                         do { try await spaces.activate(spaceID: sid, displayID: target.id) }
+                        catch is CancellationError { throw CancellationError() }
                         catch { report.warnings.append(error.localizedDescription) }
+                    }
+                    for (displayID, count) in desktopCounts {
+                        try Task.checkCancellation()
+                        do {
+                            try await spaces.removeExtraDesktops(keeping: count, displayID: displayID,
+                                                                includeOccupied: preferences.removeExtraDesktops,
+                                                                progress: progress)
+                        } catch is CancellationError { throw CancellationError() }
+                        catch {
+                            report.desktopCleanupFailed = true
+                            report.warnings.append(error.localizedDescription)
+                        }
                     }
                 } else if let display = currentDisplays.first(where: { $0.spaces.contains { affectedSpaces.contains($0.id) } }),
                           let target = display.spaces.first(where: { affectedSpaces.contains($0.id) }) {
