@@ -19,4 +19,4 @@ ARCHIVE="DeskAnchor-$APP_VERSION-macos-universal.zip"
 # Preserve executable bits, resource metadata and the application bundle inside the ZIP.
 ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/$ARCHIVE"
 (cd dist && shasum -a 256 "$ARCHIVE" > "$ARCHIVE.sha256")
-printf 'Ready for manual upload: dist/%s\n' "$ARCHIVE"
+printf 'Packaged dist/%s and dist/%s.sha256\n' "$ARCHIVE" "$ARCHIVE"

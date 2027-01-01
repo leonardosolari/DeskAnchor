@@ -1,0 +1,77 @@
+name: Release DeskAnchor
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  VERSION_SERIES: "0.2"
+  # For a new series, set this to the build number that should produce patch 0.
+  PATCH_ZERO_BUILD: 4
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      build_number: ${{ steps.version.outputs.build_number }}
+    steps:
+      - name: Set version
+        id: version
+        run: |
+          # Continue after build 4 of the original Build DeskAnchor workflow.
+          build=$((GITHUB_RUN_NUMBER + 4))
+          patch=$((build - PATCH_ZERO_BUILD))
+          test "$patch" -ge 0
+          echo "version=$VERSION_SERIES.$patch" >> "$GITHUB_OUTPUT"
+          echo "build_number=$build" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      build_number: ${{ needs.version.outputs.build_number }}
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: DeskAnchor-macOS
+          path: dist
+      - name: Publish GitHub release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          archive="DeskAnchor-$VERSION-macos-universal.zip"
+          sha256sum --check "$archive.sha256"
+
+          # A rerun may already have published this tag.
+          tag="refs/tags/$VERSION"
+          if git show-ref --verify --quiet "$tag"; then
+            test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
+            assets=$(gh release view "$VERSION" --json isDraft,assets \
+              --jq 'select(.isDraft == false) | .assets[].name')
+            grep -Fxq "$archive" <<< "$assets"
+            grep -Fxq "$archive.sha256" <<< "$assets"
+            echo "DeskAnchor $VERSION is already published."
+            exit 0
+          fi
+
+          gh release create "$VERSION" "$archive" "$archive.sha256" \
+            --target "$GITHUB_SHA" \
+            --title "DeskAnchor $VERSION" \
+            --generate-notes

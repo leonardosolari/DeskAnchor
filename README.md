@@ -52,36 +52,42 @@ Copy `build/DeskAnchor.app` into Applications if you want to keep it installed. 
 
 ## Build on GitHub
 
-The **Build DeskAnchor** workflow runs on pushes to `main`, pull requests and manual requests:
+**Build DeskAnchor** runs on pull requests and manual requests. The release workflow also calls it on pushes to `main`. To download a build manually:
 
 1. Open **Actions → Build DeskAnchor → Run workflow**.
 2. Select the branch and start the workflow.
 3. Download **DeskAnchor-macOS** from the completed run's artifacts.
 4. Extract the artifact to obtain the application ZIP and its checksum.
 
-No certificates, secrets or release permissions are required. The workflow runs the same `make test` and `make release` commands as a local build. It does not create releases or publish files automatically.
+Each build runs `make test` and `make release`. Pull requests and manual runs use [VERSION](VERSION) and upload the artifact with read-only repository permissions.
 
-## Prepare a release
+## Automatic releases
 
-Set the desired `X.Y.Z` version in [VERSION](VERSION), then:
+Every push to `main` triggers [Release DeskAnchor](.github/workflows/release.yml). After tests and packaging succeed, GitHub Actions verifies the checksum and publishes a [GitHub Release](https://github.com/leonardosolari/DeskAnchor/releases) with the universal ZIP, its SHA-256 checksum and generated release notes. The version tag points to the pushed commit. The publishing job uses the built-in `GITHUB_TOKEN` with `contents: write`.
+
+The first run produces `0.2.1` (build 5), following the existing `0.2` tag and build 4. Each new run increments the build number and patch by one. Failed runs can leave gaps. A rerun uses the same version and skips publication if the tag points to the same commit and both assets are already published.
+
+To start a new series, change `VERSION_SERIES` and set `PATCH_ZERO_BUILD` to the next release build number. For example, after `0.2.3` (build 7), set them to `"0.3"` and `8` to publish `0.3.0` (build 8). Update [VERSION](VERSION) for local and preview builds.
+
+## Package locally
 
 ```sh
 make release
 ```
 
-The files ready for manual upload to a GitHub Release are:
+With the current `VERSION`, the output files are:
 
 ```text
-dist/DeskAnchor-0.1.0-macos-universal.zip
-dist/DeskAnchor-0.1.0-macos-universal.zip.sha256
+dist/DeskAnchor-0.2.0-macos-universal.zip
+dist/DeskAnchor-0.2.0-macos-universal.zip.sha256
 ```
 
-The version in the filenames and application bundle comes from `VERSION`. You can override it for a build with `VERSION=0.2.0 make release`. `BUILD_NUMBER` optionally overrides the internal build number; GitHub Actions uses its run number.
+To reproduce the first release's version and build number, run `VERSION=0.2.1 BUILD_NUMBER=5 make release`. The default local build number is 1.
 
-Verify a download with:
+To verify a download, run this command in the directory containing both files, using the downloaded version.
 
 ```sh
-shasum -a 256 -c DeskAnchor-0.1.0-macos-universal.zip.sha256
+shasum -a 256 -c DeskAnchor-0.2.1-macos-universal.zip.sha256
 ```
 
 Only source files belong in Git. `.build/`, `build/`, `dist/` and `.local/` are ignored, and the workflow rejects committed files in these directories.

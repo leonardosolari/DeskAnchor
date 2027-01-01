@@ -30,4 +30,4 @@ The macOS integration is isolated in `SpacesService.swift`, `Accessibility.swift
 
 `make` assembles `build/DeskAnchor.app`; `make release` builds both architectures and packages the bundle into a versioned ZIP in `dist/`. A staged bundle is signed and verified before replacing a previous build. Packaging uses `ditto` to preserve bundle metadata and executable permissions.
 
-GitHub Actions uses the same commands as a developer. It requires no signing secrets and uploads only the ready-to-distribute ZIP and checksum as workflow artifacts. Publishing a GitHub Release remains a manual step.
+GitHub Actions runs the shared build workflow for pull requests, manual builds and releases. On pushes to `main`, the release workflow derives the version and build number from its own run number and passes them to the macOS build. A separate job verifies the artifact checksum and publishes the ZIP and checksum with generated release notes. Only that job needs write access to the repository.

@@ -33,7 +33,7 @@ The publication setup has been checked from a fresh source-only directory:
 - The extracted application retains valid signatures and executable permissions; the CLI help and GUI preview smoke test run successfully.
 - Generated and local directories are excluded from the Git source set.
 
-The GitHub workflow uses these same commands. A hosted Actions run still needs to be verified after the repository is uploaded.
+For a push to `main`, check that the release tag points to the pushed commit, the ZIP and checksum match the artifact, and the bundle version matches the tag. Rerunning the workflow should reuse the version and leave a complete release intact.
 
 ## Manual matrix
 
